@@ -34,14 +34,16 @@ import {
   signOut,
   useAccountStore,
 } from '@renderer/stores/account'
+import { otherHosts, useHostsStore } from '@renderer/stores/hosts'
 import { useOverlayPresence } from '@renderer/stores/overlays'
 import { useSettingsStore } from '@renderer/stores/settings'
 import { openReleaseNotes, useUpdatesStore } from '@renderer/stores/updates'
 import { openSettingsRow, openUsage, showShortcuts } from '@renderer/stores/view'
 import { useWebHostStore } from '@renderer/stores/web-host'
 import { triggerWebLock, useWebLockStore } from '@renderer/stores/web-lock'
-import { systemName, type Identity } from './model'
+import { ProfileHostMenu } from './host-foot-bar'
 import { useMenuClose } from './menu-close'
+import { systemName, type Identity } from './model'
 import { ThemedAccountMenu, type AccountEntry } from './themed-account-menu'
 import { useThisComputerName } from './use-account'
 import { useStarMenuItem } from '@renderer/features/github-star/use-star'
@@ -55,8 +57,8 @@ function openPage(url: string): void {
 
 /**
  * The account menu on affectUI's Profile Menu, opened from the account row: who you are, which
- * edits the profile, what the account uses of its plan, help, and signing in or out. The rows of
- * the plan only show it and open Settings › Account, where it is managed.
+ * edits the profile, what the account uses of its plan, help, and signing in or out. Devices also
+ * opens the computer picker on hover when the sidebar switcher is hidden.
  */
 export function AccountMenu({ identity, close }: { identity: Identity; close: () => void }) {
   const { t } = useTranslation('sidebar')
@@ -153,7 +155,6 @@ export function AccountMenu({ identity, close }: { identity: Identity; close: ()
   }
 
   const picture = <Avatar identity={identity} hidden={hidden || noAccount} />
-  const groups = [prompt.length > 0 ? prompt : usage, help, leave]
   const own = (
     <div
       role="presentation"
@@ -165,7 +166,7 @@ export function AccountMenu({ identity, close }: { identity: Identity; close: ()
         name={name}
         email={line}
         avatar={picture}
-        items={inGroups(...groups)}
+        items={inGroups(prompt, usage, help, leave)}
         labels={{ menu: t('account.menuLabel') }}
         onUser={editProfile}
         userLabel={t('account.editProfile')}
@@ -190,7 +191,7 @@ export function AccountMenu({ identity, close }: { identity: Identity; close: ()
                 ? 'signed-in'
                 : 'signed-out'
       }
-      groups={groups}
+      groups={[prompt, signedIn ? usage : [], help, leave]}
       picture={picture}
       profile={editProfile && { label: t('account.editProfile'), onPress: editProfile }}
       fallback={own}
@@ -217,7 +218,30 @@ function useUsageItems(
 ): AccountEntry[] {
   const { t } = useTranslation('sidebar')
   const { t: ts } = useTranslation('settings')
-  if (!status) return []
+  const showBar = useSettingsStore((s) => s.settings.appearance.sidebarHostBar)
+  const canSwitch = useHostsStore((s) => !showBar && otherHosts(s).length > 0)
+  const submenu = canSwitch
+    ? [
+        {
+          id: 'host-picker',
+          label: t('account.hosts'),
+          control: <ProfileHostMenu close={close} />,
+        },
+      ]
+    : undefined
+  // Local mode and signed-out accounts have no quota row to attach the switcher to.
+  if (!status) {
+    return submenu
+      ? [
+          {
+            id: 'devices',
+            label: ts('account.devices.name'),
+            icon: <MenuIcon icon={LaptopPhoneSyncIcon} />,
+            submenu,
+          },
+        ]
+      : []
+  }
   const { devices, storage, points } = accountValues(status, storageBytes)
 
   const row = (
@@ -238,6 +262,7 @@ function useUsageItems(
         </span>
       ),
       amount,
+      submenu: id === 'devices' ? submenu : undefined,
       ariaLabel: say(label),
       onSelect: () => {
         close()

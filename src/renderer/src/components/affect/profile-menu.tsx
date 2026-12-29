@@ -4,7 +4,7 @@
 import { Fragment, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { profileMenuKeepsEnd, profileMenuRowEndSlot } from "@shared/profile-menu-end";
 import { attachGlideFill, supportsFineHover } from "@renderer/lib/glide-fill";
-import { activeElementInRoot } from "../../lib/affect-popover";
+import { activeElementInRoot, POPOVER_MARGIN, SUBMENU_GAP } from "../../lib/affect-popover";
 
 /*
  * Profile Menu (Clean) – an account card with the signed-in user, menu actions and profile setup progress, in a single self-contained file.
@@ -39,7 +39,7 @@ export type ProfileMenuItem = {
   heading?: boolean;
   /** Your own control in place of the row, e.g. a Segmented Control across the card */
   control?: ReactNode;
-  /** More actions on a card that opens beside this row on hover, click or Arrow Right */
+  /** Hover or Arrow Right opens the card. Click activates onSelect when provided. */
   submenu?: ProfileMenuItem[];
 };
 
@@ -136,6 +136,7 @@ export function ProfileMenu({
   // Arrow keys move between the actions, like in a native menu; controls and titles are passed over
   const move = (box: HTMLElement | null, e: KeyboardEvent) => {
     const buttons = [...(box?.querySelectorAll<HTMLButtonElement>(":scope > .ui-pmc__item") ?? [])];
+    if (!buttons.length) return false;
     const i = buttons.indexOf(activeElementInRoot(box) as HTMLButtonElement);
     const next =
       e.key === "ArrowDown" ? (i + 1) % buttons.length
@@ -153,27 +154,46 @@ export function ProfileMenu({
     if (!root) return;
     // Level with its row: the card's first item sits where the row is
     setSub({ id, top: row.getBoundingClientRect().top - root.getBoundingClientRect().top - 4 });
-    if (focus) requestAnimationFrame(() => sideRef.current?.querySelector<HTMLElement>(".ui-pmc__item")?.focus());
+    if (focus) requestAnimationFrame(() => {
+      const side = sideRef.current;
+      const current = side?.querySelector<HTMLElement>('[aria-checked="true"]:not(:disabled)');
+      (current ?? side?.querySelector<HTMLElement>("button:not(:disabled)"))?.focus();
+    });
   };
   const onKey = (e: KeyboardEvent) => {
-    if (move(listRef.current, e)) return;
+    if (move(listRef.current, e)) {
+      clearTimeout(hoverTimer.current);
+      setSub(null);
+      return;
+    }
     const row = activeElementInRoot(listRef.current) as HTMLElement | null;
     const id = row?.dataset.sub;
-    if (id && (e.key === "ArrowRight" || e.key === "Enter" || e.key === " ")) {
+    if (id && e.key === "ArrowRight") {
       e.preventDefault();
+      clearTimeout(hoverTimer.current);
       openSub(id, row, true);
     }
   };
   const onSideKey = (e: KeyboardEvent) => {
-    if (move(sideRef.current, e)) return;
+    if (e.defaultPrevented || move(sideRef.current, e)) return;
     if (e.key === "ArrowLeft") {
       e.preventDefault();
+      clearTimeout(hoverTimer.current);
       const id = sub?.id;
       setSub(null);
       listRef.current?.querySelector<HTMLElement>(`[data-sub="${id}"]`)?.focus();
     }
   };
   const subItem = sub ? list.find((item) => item.id === sub.id && item.submenu?.length) : undefined;
+  // A single embedded menu supplies its own roles, focus handling and hover fill.
+  const sideControl = subItem?.submenu?.length === 1 ? subItem.submenu[0]?.control : null;
+  const leaveSub = () => {
+    clearTimeout(hoverTimer.current);
+    hoverTimer.current = setTimeout(() => {
+      const side = sideRef.current;
+      if (!side?.contains(activeElementInRoot(side))) setSub(null);
+    }, 160);
+  };
   // Gliding hover fill on the main list: glides smoothly across actions and dividers, fades out
   // over embedded controls/headings, and rests on the trigger row while its submenu is open.
   useLayoutEffect(() => {
@@ -197,7 +217,7 @@ export function ProfileMenu({
   // Independent gliding hover fill on the flyout submenu card when open.
   useLayoutEffect(() => {
     const side = sideRef.current;
-    if (!subItem || !side || !supportsFineHover()) return;
+    if (!subItem || sideControl || !side || !supportsFineHover()) return;
     return attachGlideFill(side, {
       resolve: (target) => {
         const row = target.closest(".ui-pmc__item");
@@ -210,16 +230,19 @@ export function ProfileMenu({
       followFocus: true,
     });
   }, [subItem?.id]);
-  // Keep the flyout submenu inside the viewport vertically when the window is short or the row sits near the bottom
+  // Keep the flyout inside the viewport, including when the sidebar is wide.
   useLayoutEffect(() => {
     const root = rootRef.current;
     const side = sideRef.current;
     if (!sub || !root || !side) return;
     const clamp = () => {
+      const rect = root.getBoundingClientRect();
       const sideHeight = side.getBoundingClientRect().height || side.offsetHeight;
+      const maxLeft = window.innerWidth - POPOVER_MARGIN - rect.left - side.offsetWidth;
+      side.style.left = `${Math.min(root.offsetWidth + SUBMENU_GAP, maxLeft)}px`;
       const clamped = clampSubmenuTop({
         preferredTop: sub.top,
-        rootTop: root.getBoundingClientRect().top,
+        rootTop: rect.top,
         sideHeight,
         viewportHeight: window.innerHeight,
       });
@@ -263,9 +286,14 @@ export function ProfileMenu({
             data-button={item.button}
             aria-label={item.ariaLabel}
             className="ui-pmc__item"
-            onClick={(e) => (opens ? (sub?.id === item.id ? setSub(null) : openSub(item.id, e.currentTarget)) : item.onSelect?.())}
+            onClick={(e) => {
+              clearTimeout(hoverTimer.current);
+              if (item.onSelect) item.onSelect();
+              else if (opens) openSub(item.id, e.currentTarget, true);
+            }}
+            onPointerLeave={opens ? (e) => { if (e.pointerType !== "touch") leaveSub(); } : undefined}
             onPointerEnter={(e) => {
-              if (nested) return;
+              if (nested || e.pointerType === "touch") return;
               clearTimeout(hoverTimer.current);
               const el = e.currentTarget;
               hoverTimer.current = setTimeout(() => (opens ? openSub(item.id, el) : setSub(null)), opens ? 80 : 160);
@@ -350,13 +378,14 @@ export function ProfileMenu({
             ref={sideRef}
             data-overlay-layer=""
             className="ui-pmc__side"
-            role="menu"
-            aria-label={subItem.label}
+            role={sideControl ? "presentation" : "menu"}
+            aria-label={sideControl ? undefined : subItem.label}
             style={{ top: sub?.top }}
             onKeyDown={onSideKey}
             onPointerEnter={() => clearTimeout(hoverTimer.current)}
+            onPointerLeave={leaveSub}
           >
-            {subItem.submenu?.map((item, i, all) => row(item, i, true, keepsEnd(all, true)))}
+            {sideControl ?? subItem.submenu?.map((item, i, all) => row(item, i, true, keepsEnd(all, true)))}
           </div>
         )}
       </section>

@@ -28,6 +28,7 @@ import {
   resolveHostConnectionIndicator,
   resolveHostShortcutChoice,
 } from './host-switcher-model'
+import { chosenHost } from './model'
 import { useThisComputerName } from './use-account'
 
 function choose(choice: string | null, hosts: readonly OtherHost[]): void {
@@ -194,6 +195,20 @@ function moveFocus(event: KeyboardEvent<HTMLDivElement>) {
         : items.length - 1
       : (at + (event.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length
   items[next]?.focus()
+}
+
+/** Mounted only while the Devices flyout is open. */
+export function ProfileHostMenu({ close }: { close: () => void }) {
+  const hosts = useOtherHosts()
+  const filter = useViewStore((s) => s.hostFilter)
+  const workspaces = useSettingsStore((s) => s.settings.hostWorkspaces)
+  const activity = useHostActivity()
+  const value = chosenHost(
+    filter,
+    hosts.map((host) => host.id),
+    workspaces,
+  )
+  return <HostMenu hosts={hosts} value={value} activity={activity} close={close} />
 }
 
 function HostMenu({

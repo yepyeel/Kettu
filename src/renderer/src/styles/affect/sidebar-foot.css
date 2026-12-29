@@ -21,6 +21,15 @@
   overflow-y: auto;
   overscroll-behavior: contain;
 }
+/* The computer picker supplies its own inset. */
+.kettu-account .ui-pmc__side:has(> .kettu-host-menu) {
+  max-width: calc(100vw - 16px);
+  padding: 0;
+}
+.kettu-account .kettu-host-menu__icon > svg {
+  width: 14px;
+  height: 14px;
+}
 .kettu-account .ui-pmc__avatar > .kettu-account__avatar {
   display: grid;
   place-items: center;
